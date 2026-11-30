@@ -1,0 +1,84 @@
+<idea-plugin>
+  <idea-version since-build="231" />
+  <id>com.piper.gotosource</id>
+  <name>GotoSource</name>
+  <version>1.0.0</version>
+  <vendor>piper</vendor>
+  <description><![CDATA[
+    <p><b>Jumps to the real sources, not to decompiled jars.</b>
+    A class that would open another project's jar opens the matching source instead, whichever
+    version the caller was compiled against.</p>
+
+    <h3>Shortcuts</h3>
+    <ul>
+      <li>Declaration: Ctrl+Click, Ctrl+B</li>
+      <li>Implementation: Ctrl+Alt+B, Ctrl+Alt+Click</li>
+    </ul>
+
+    <h3>Matching</h3>
+    <ul>
+      <li>Classes by fully qualified name, members by erased signature</li>
+      <li>No PSI inheritance, so jar and source versions may differ</li>
+      <li>Implementations: interface source, then <code>XxxServiceImpl</code></li>
+    </ul>
+
+    <h3>Scope</h3>
+    <ul>
+      <li>Every open window, this project first, then the others, the jar last</li>
+      <li>Several results are grouped by window, for declarations and implementations alike</li>
+      <li>Java only</li>
+    </ul>
+  ]]></description>
+
+  <change-notes><![CDATA[
+    <h3>1.0.0</h3>
+    <ul>
+      <li>Go to Declaration (Ctrl+B, Ctrl+Click) and Go to Implementation (Ctrl+Alt+B,
+        Ctrl+Alt+Click) search every open window: sources in this window first, sources in the
+        other windows second, the jar last.</li>
+      <li>Several results open a single list grouped by window, so the window to jump into is
+        picked explicitly; a single result jumps straight away and raises its window.</li>
+      <li>Members are matched by fully qualified class name plus erased signature, never by PSI
+        inheritance, so the jar and the sources may come from different versions.</li>
+      <li>Implementations are resolved per window: through a source copy of the interface, or
+        through the <code>XxxService</code> to <code>XxxServiceImpl</code> naming convention when
+        the interface source is missing.</li>
+      <li>A reference that already resolves into source is left to the platform, so Ctrl+B on a
+        usage still opens the usages list.</li>
+      <li>Compatible with IntelliJ IDEA 2023.1 and later, with no upper version bound.</li>
+    </ul>
+  ]]></change-notes>
+
+  <depends>com.intellij.modules.platform</depends>
+  <depends>com.intellij.java</depends>
+
+  <extensions defaultExtensionNs="com.intellij">
+    <!-- Fallback for declaration navigation that does not start from the action: results of this
+         extension point take precedence over standard reference resolution, so it can still
+         redirect a jump into the jar to the nearest workspace source. -->
+    <gotoDeclarationHandler implementation="com.piper.gotosource.SourceRedirectHandler" />
+  </extensions>
+
+  <!-- Both Go to actions are taken over by replacing the platform action of the same id, which
+       keeps the platform key bindings (Ctrl+B, Ctrl+Click, Ctrl+Alt+B, Ctrl+Alt+Click) and the
+       menu placement; overrides="true" tells the platform this is a deliberate replacement.
+       Go to Declaration also needs the action, not only the extension point: the extension point is
+       always followed by an immediate jump, so the per-window chooser cannot be shown from there.
+       Go to Implementation is taken over instead of extending definitionsScopedSearch, because that
+       extension point changes inheritance search globally and its results are filtered by
+       acceptImplementationForReference, which drops implementations whose super method comes from a
+       different jar version. -->
+  <actions>
+    <action id="GotoDeclaration"
+            class="com.piper.gotosource.SourceDeclarationAction"
+            text="Declaration or Usages"
+            description="Go to declaration or usages, preferring workspace sources"
+            overrides="true" />
+    <action id="GotoImplementation"
+            class="com.piper.gotosource.SourceImplementationAction"
+            text="Implementation(s)"
+            description="Go to implementation(s) in workspace sources"
+            icon="AllIcons.Gutter.ImplementedMethod"
+            overrides="true" />
+  </actions>
+</idea-plugin>

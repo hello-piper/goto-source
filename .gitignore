@@ -1,0 +1,29 @@
+# ---------- Build output ----------
+build/
+out/
+.gradle/
+.intellijPlatform/
+*.class
+
+# ---------- IDE ----------
+.idea/
+*.iml
+*.ipr
+*.iws
+.DS_Store
+
+# ---------- Signing keys and certificates (never commit) ----------
+*.pem
+*.crt
+*.jks
+*.keystore
+
+# ---------- Local configuration ----------
+local.properties
+.pw-profile/
+
+# ---------- Promo material, kept out of the repository ----------
+docs/
+
+# ---------- Keep the Gradle wrapper ----------
+!gradle/wrapper/gradle-wrapper.jar
