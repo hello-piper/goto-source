@@ -33,15 +33,15 @@ Additional behavior:
 - A single target jumps immediately; a target in another window brings that window to the front;
 - A reference that already resolves into source is left to the platform, so `Ctrl+B` on a usage still opens the usages list;
 - When no source is found, the native behavior runs unchanged;
-- Every takeover is logged, per window, which makes troubleshooting straightforward.
+- Every takeover can be traced at debug level, one line per window, which makes troubleshooting straightforward.
 
 ## Compatibility
 
 | Item | Value |
 | --- | --- |
-| IDE | IntelliJ IDEA 2023.1 (build 231) or later, no upper bound |
+| IDE | IntelliJ IDEA 2025.1 (build 251) or later, no upper bound |
 | Edition | Community and Ultimate (the bundled Java plugin is required) |
-| Bytecode | Java 8 (class major version 52) |
+| Bytecode | Java 21 (class major version 65) |
 | Language | Java only (Kotlin is not handled) |
 
 ## Installation
@@ -63,20 +63,21 @@ Then go to Settings → Plugins → ⚙️ → Install Plugin from Disk, pick th
 
 ## Building
 
-JDK 17 or newer is required. By default the build reuses the JBR 21 bundled with your IDE; change `org.gradle.java.home` in `gradle.properties` to point at another JDK.
+JDK 21 or newer is required, because the bytecode target follows the 2025.1 platform level. By default the build reuses the JBR bundled with your IDE; change `org.gradle.java.home` in `gradle.properties` to point at another JDK.
 
 ```bash
 ./gradlew buildPlugin        # build the distribution zip
 ./gradlew runIde             # launch a sandboxed IDE for debugging
-./gradlew verifyPlugin       # run the Plugin Verifier against your local IDE
+./gradlew verifyPlugin       # verify against the local IDE and the lowest supported one
 ```
 
-The compile SDK is controlled by `platformVersion` in `gradle.properties` (currently `2023.1.5`). Target bytecode is pinned to Java 8 via `options.release = 8`, so JDK APIs newer than 8 are rejected at compile time.
+The compile SDK is controlled by `platformVersion` in `gradle.properties` (currently `2025.1.7.2`). It is deliberately the **newest patch of the oldest supported branch**: compiling against it proves that every API the plugin uses exists on the lowest supported IDE, so `since-build` is a verified fact rather than a guess. Target bytecode is pinned to Java 21 via `options.release = 21`, the platform level of 2025.1, so JDK APIs newer than 21 are rejected at compile time.
 
 ## Verifying It Works
 
-A log entry is written every time the plugin takes over a navigation, and one line per window
-during an implementation search. Grep for the plugin package:
+Diagnostics are written at **debug** level, so a released IDE pays nothing for them: one line per
+navigation, plus the per-window summary of the search. Turn them on in
+**Help → Diagnostic Tools → Debug Log Settings** by adding `com.piper.gotosource`, then grep:
 
 ```bash
 grep "com.piper.gotosource" "$HOME/Library/Logs/JetBrains/IntelliJIdea<version>/idea.log" | tail -20
@@ -85,23 +86,19 @@ grep "com.piper.gotosource" "$HOME/Library/Logs/JetBrains/IntelliJIdea<version>/
 A single jump looks like this:
 
 ```
-#com.piper.gotosource.ImplementationFinder - Go to Implementation, anchor com.acme.api.OrderService#find[String], FQCN com.acme.api.OrderService, windows [live, library]
-#com.piper.gotosource.ImplementationFinder - window live: 1 target(s) via interface sources, 1 interface source copy/copies — find @ /repo/live/library/src/main/java/com/acme/impl/OrderServiceImpl.java
-#com.piper.gotosource.ImplementationFinder - window library: 1 target(s) via interface sources, 1 interface source copy/copies — find @ /repo/live/library/src/main/java/com/acme/impl/OrderServiceImpl.java
-#com.piper.gotosource.ImplementationFinder - Resolved 2 implementation target(s) of com.acme.api.OrderService across 2 window(s) — live: 1; library: 1
+#com.piper.gotosource.search.ImplementationSearch - GotoSource implementation com.acme.api.OrderService -> 2 target(s) in 2 window(s) [live: 1; library: 1]
+#com.piper.gotosource.navigation.SourceNavigationHandler - GotoSource: 2 target(s) in 2 window(s), showing the chooser
 ```
 
-A declaration jump writes the same shape of lines under
-`DeclarationRouter`:
+A declaration jump writes the same shape of lines under `DeclarationSearch`:
 
 ```
-#com.piper.gotosource.DeclarationRouter - Go to Declaration, member com.acme.api.OrderService#find[String], FQCN com.acme.api.OrderService, windows [live, library]
-#com.piper.gotosource.DeclarationRouter - window live: 1 target(s), 1 source copy/copies — find @ /repo/live/library/src/main/java/com/acme/impl/OrderServiceImpl.java
-#com.piper.gotosource.DeclarationRouter - Resolved 2 declaration target(s) of com.acme.api.OrderService across 2 window(s) — live: 1; library: 1
+#com.piper.gotosource.search.DeclarationSearch - GotoSource declaration com.acme.api.OrderService -> 1 target(s) in 1 window(s) [live: 1]
+#com.piper.gotosource.navigation.SourceNavigationHandler - GotoSource: one target, jumping to ...
 ```
 
-The per-window line is what to read when a window seems to be ignored: it tells whether that
-window was searched at all, how many source copies it contains, and what was picked.
+The per-window summary is what to read when a window seems to be ignored: it lists the windows that
+were asked and how many source copies each one contributed.
 
 ## How It Works
 
@@ -139,14 +136,14 @@ There is deliberately nothing behind these two. A word-in-text sweep over every 
 
 **Navigation** (shared by both shortcuts): one target jumps directly, several open the same chooser grouped by window (headers are skipped by the arrow keys, and the module of each target is shown in grey), none falls back to the native action. A jump into another window raises that window.
 
-Main flow for declarations (`SourceDeclarationAction`, Ctrl+Click / Ctrl+B):
+Main flow for declarations (`GotoSourceDeclarationAction`, Ctrl+Click / Ctrl+B):
 
 1. Walk up from the element at the caret, calling `resolve()` level by level (at most 15 levels), accepting only `PsiClass` / `PsiMethod` / `PsiField`;
 2. The target must live in a `PsiCompiledFile` — that is, it must come from a jar or compiled output. Elements already in source are left alone, so `Ctrl+B` on a usage still opens the usages list;
 3. Take the fully qualified name of the containing class and look for source classes with the same name in **every open window**;
 4. Map the member onto each source class using its erased signature (falling back to the class); one window jumps, several open the grouped chooser, none hands the navigation back to the platform.
 
-Main flow for implementations (`SourceImplementationAction`): resolve the declaration at the caret (including the gutter-icon case) → `ImplementationFinder` runs the strategies above → navigate.
+Main flow for implementations (`GotoSourceImplementationAction`): resolve the declaration at the caret (including the gutter-icon case) → `ImplementationSearch` runs the strategies above → navigate.
 
 Both flows run inside a `ReadAction` and silently give up when the index is not ready — they never throw.
 
@@ -162,12 +159,13 @@ Both flows run inside a `ReadAction` and silently give up when the index is not 
 
 Opening a directory with `File → Open` (for example `live/`, which holds nine independent Maven projects that were never imported) only creates a content root. IDEA does **not** mark the sub-folders as source roots, so the class index stays empty: `Ctrl+N` finds nothing and `JavaPsiFacade.findClass` returns `null`.
 
-The plugin handles this with two lookups:
+The plugin handles this with three lookups, cheapest first:
 
 | Lookup | Works when | Cost |
 | --- | --- | --- |
 | Class index, `JavaPsiFacade.findClasses` | the tree has source roots or imported modules | none |
-| File name index + PSI parse | the first lookup is empty: finds `Xxx.java` by simple name, then compares fully qualified names per class | one file name query |
+| Short name index, `PsiShortNamesCache.getClassesByName` | the exact name lookup is empty; stub based, so no file is parsed | one index query |
+| File name index + PSI parse | both indexes are empty: finds `Xxx.java` by simple name, then compares fully qualified names per class | one file name query and one parse |
 
 When the fallback is used, the log says:
 

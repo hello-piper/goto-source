@@ -1,3 +1,5 @@
+import org.jetbrains.intellij.platform.gradle.IntelliJPlatformType
+
 plugins {
     id("java")
     id("org.jetbrains.intellij.platform") version "2.19.0"
@@ -6,8 +8,8 @@ plugins {
 group = "com.piper"
 version = "1.0.0"
 
-// Target platform: IntelliJ IDEA 2023.1 (build 231). Compiling against it lets the compiler
-// prove that every API exists in 2023.1, so since-build=231 is a verified fact, not a guess.
+// Target platform: IntelliJ IDEA 2025.1 (build 251). Compiling against it lets the compiler
+// prove that every API exists in 2025.1, so since-build=251 is a verified fact, not a guess.
 // Change the version in gradle.properties.
 val platformVersion: String by project
 // Path to the locally installed IDE, used only by verifyPlugin to check newer versions.
@@ -34,15 +36,16 @@ dependencies {
 }
 
 java {
-    // Target bytecode 1.8: loadable by JBR 8 / 11 / 17 / 21.
-    sourceCompatibility = JavaVersion.VERSION_1_8
-    targetCompatibility = JavaVersion.VERSION_1_8
+    // The platform level of 2025.1 is Java 21; nothing older can load this plugin anyway, so the
+    // bytecode target follows the supported range instead of staying at a legacy level.
+    sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
 }
 
 tasks.withType<JavaCompile>().configureEach {
     options.encoding = "UTF-8"
-    // Use --release instead of -source/-target so JDK APIs newer than 8 are rejected too.
-    options.release.set(8)
+    // Use --release instead of -source/-target so JDK APIs newer than 21 are rejected too.
+    options.release.set(21)
 }
 
 intellijPlatform {
@@ -50,7 +53,7 @@ intellijPlatform {
 
     pluginConfiguration {
         ideaVersion {
-            sinceBuild = "231"
+            sinceBuild = "251"
             // Leave untilBuild unset so the plugin is not pinned to a specific minor version.
             untilBuild = provider { null }
         }
@@ -58,7 +61,11 @@ intellijPlatform {
 
     pluginVerification {
         ides {
+            // The IDE installed locally: the newest version the plugin is exercised on.
             local(file(localIdePath))
+            // The declared lower bound. Verifying it is what turns since-build=251 from a claim
+            // into a checked fact; the download is cached after the first run.
+            create(IntelliJPlatformType.IntellijIdeaCommunity, platformVersion)
         }
     }
 

@@ -1,5 +1,5 @@
 <idea-plugin>
-  <idea-version since-build="231" />
+  <idea-version since-build="251" />
   <id>com.piper.gotosource</id>
   <name>GotoSource</name>
   <version>1.0.0</version>
@@ -45,7 +45,7 @@
         the interface source is missing.</li>
       <li>A reference that already resolves into source is left to the platform, so Ctrl+B on a
         usage still opens the usages list.</li>
-      <li>Compatible with IntelliJ IDEA 2023.1 and later, with no upper version bound.</li>
+      <li>Compatible with IntelliJ IDEA 2025.1 and later, with no upper version bound.</li>
     </ul>
   ]]></change-notes>
 
@@ -56,7 +56,7 @@
     <!-- Fallback for declaration navigation that does not start from the action: results of this
          extension point take precedence over standard reference resolution, so it can still
          redirect a jump into the jar to the nearest workspace source. -->
-    <gotoDeclarationHandler implementation="com.piper.gotosource.SourceRedirectHandler" />
+    <gotoDeclarationHandler implementation="com.piper.gotosource.handler.LibraryDeclarationHandler" />
   </extensions>
 
   <!-- Both Go to actions are taken over by replacing the platform action of the same id, which
@@ -70,12 +70,12 @@
        different jar version. -->
   <actions>
     <action id="GotoDeclaration"
-            class="com.piper.gotosource.SourceDeclarationAction"
+            class="com.piper.gotosource.action.GotoSourceDeclarationAction"
             text="Declaration or Usages"
             description="Go to declaration or usages, preferring workspace sources"
             overrides="true" />
     <action id="GotoImplementation"
-            class="com.piper.gotosource.SourceImplementationAction"
+            class="com.piper.gotosource.action.GotoSourceImplementationAction"
             text="Implementation(s)"
             description="Go to implementation(s) in workspace sources"
             icon="AllIcons.Gutter.ImplementedMethod"

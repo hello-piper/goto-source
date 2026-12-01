@@ -35,15 +35,15 @@
 - 只有一个目标时直接跳；目标在另一个窗口时会自动把那个窗口提到前面；
 - 引用本身就在源码里时不接管，所以 `Ctrl+B` 落在调用上仍然是「打开 usages 列表」；
 - 找不到源码时回退原生行为，不影响正常跳转；
-- 每次接管都会写日志（声明、实现搜索都按窗口逐行记录），便于排查。
+- 每次接管都可按 debug 级别追踪（声明、实现搜索都按窗口逐行记录），便于排查。
 
 ## 兼容性
 
 | 项 | 值 |
 | --- | --- |
-| IDE | IntelliJ IDEA 2023.1（build 231）及以上，无上限 |
+| IDE | IntelliJ IDEA 2025.1（build 251）及以上，无上限 |
 | IDE 版本类型 | Community / Ultimate 均可（需要内置 Java 插件） |
-| 字节码 | Java 8（class major 52） |
+| 字节码 | Java 21（class major 65） |
 | 语言 | 仅 Java（不处理 Kotlin） |
 
 ## 安装
@@ -65,34 +65,33 @@ Settings → Plugins → 齿轮 → Install Plugin from Disk，选择上面的 z
 
 ## 构建
 
-要求 JDK 17 及以上（本项目默认复用 IDEA 自带的 JBR 21，可在 `gradle.properties` 的 `org.gradle.java.home` 中修改）。
+要求 JDK 21 及以上，因为字节码目标跟随 2025.1 的平台语言级别（本项目默认复用 IDEA 自带的 JBR，可在 `gradle.properties` 的 `org.gradle.java.home` 中修改）。
 
 ```bash
 ./gradlew buildPlugin        # 构建分发包
 ./gradlew runIde             # 启动沙箱 IDE 调试
-./gradlew verifyPlugin       # 用本机 IDEA 校验二进制兼容性
+./gradlew verifyPlugin       # 同时校验本机 IDEA 与最低支持版本
 ```
 
-编译 SDK 由 `gradle.properties` 的 `platformVersion` 决定（当前 `2023.1.5`）。目标字节码固定为 Java 8，用 `options.release = 8` 约束，避免误用高版本 JDK API。
+编译 SDK 由 `gradle.properties` 的 `platformVersion` 决定（当前 `2025.1.7.2`）。它刻意取**最低支持分支的最新补丁版**：编译通过即证明插件用到的每个 API 在最低支持的 IDE 上都存在，`since-build` 因此是验证过的事实而非猜测。目标字节码固定为 Java 21（2025.1 的平台语言级别），用 `options.release = 21` 约束，避免误用更高版本的 JDK API。
 
 ## 验证是否生效
 
-接管成功时会写日志，声明和实现搜索都会**按窗口逐行**记录。按插件包名 grep：
+诊断日志走 **debug** 级别，正式使用时零开销：每次跳转一行，另加搜索的按窗口汇总。在
+**Help → Diagnostic Tools → Debug Log Settings** 里加上 `com.piper.gotosource` 即可打开，然后 grep：
 
 ```bash
 grep "com.piper.gotosource" "$HOME/Library/Logs/JetBrains/IntelliJIdea<version>/idea.log" | tail -20
 ```
 
-一次跳转大概长这样：
+一次实现跳转大概长这样：
 
 ```
-#com.piper.gotosource.ImplementationFinder - Go to Implementation, anchor com.acme.api.OrderService#find[String], FQCN com.acme.api.OrderService, windows [live, library]
-#com.piper.gotosource.ImplementationFinder - window live: 1 target(s) via interface sources, 1 interface source copy/copies — find @ /repo/live/library/src/main/java/com/acme/impl/OrderServiceImpl.java
-#com.piper.gotosource.ImplementationFinder - window library: 1 target(s) via interface sources, 1 interface source copy/copies — find @ /repo/live/library/src/main/java/com/acme/impl/OrderServiceImpl.java
-#com.piper.gotosource.ImplementationFinder - Resolved 2 implementation target(s) of com.acme.api.OrderService across 2 window(s) — live: 1; library: 1
+#com.piper.gotosource.search.ImplementationSearch - GotoSource implementation com.acme.api.OrderService -> 2 target(s) in 2 window(s) [live: 1; library: 1]
+#com.piper.gotosource.navigation.SourceNavigationHandler - GotoSource: 2 target(s) in 2 window(s), showing the chooser
 ```
 
-声明跳转写的是同一形状的行，日志前缀换成 `DeclarationRouter`。怀疑某个窗口被忽略时就看这一行：它说明该窗口有没有被搜、里面有几份源码、最后选中了哪个。
+声明跳转写的是同一形状的行，日志前缀换成 `DeclarationSearch`。按窗口的汇总行是排查「某个窗口被忽略」时最该看的：它列出这次问了哪些窗口、每个窗口贡献了几个源码副本。
 
 ## 实现原理
 
@@ -130,14 +129,14 @@ grep "com.piper.gotosource" "$HOME/Library/Logs/JetBrains/IntelliJIdea<version>/
 
 **导航**（两个快捷键共用）：1 个目标直接跳；多个目标弹出按窗口分组的列表（表头会被上下键跳过，每行右侧用灰字标出所在 module）；找不到回退原生 action。目标在别的窗口时会自动把那个窗口提到前面。
 
-声明跳转主流程（`SourceDeclarationAction`，Ctrl+点击 / Ctrl+B）：
+声明跳转主流程（`GotoSourceDeclarationAction`，Ctrl+点击 / Ctrl+B）：
 
 1. 从光标元素向上逐层 `resolve()`（最多 15 层），只接受 `PsiClass` / `PsiMethod` / `PsiField`；
 2. 目标必须位于 `PsiCompiledFile`（即来自 jar 或编译产物），源码里的元素不处理——所以 `Ctrl+B` 落在调用上仍然是 usages 列表；
 3. 取所在类的全限定名，在**所有打开窗口**里查找同名源码类；
 4. 把成员按擦除签名映射到每个源码类上（映射失败则退化为类本身）；一个窗口直接跳，多个窗口弹分组选择框，都没有就交回平台。
 
-实现跳转主流程（`SourceImplementationAction`）：解析光标处的声明（含行号栏图标场景）→ `ImplementationFinder` 按上述顺序搜索 → 导航。
+实现跳转主流程（`GotoSourceImplementationAction`）：解析光标处的声明（含行号栏图标场景）→ `ImplementationSearch` 按上述顺序搜索 → 导航。
 
 两个流程都包在 `ReadAction` 中，索引未就绪时静默放弃，不抛异常。
 
@@ -145,12 +144,13 @@ grep "com.piper.gotosource" "$HOME/Library/Logs/JetBrains/IntelliJIdea<version>/
 
 如果窗口是用 `File → Open` 打开的一个目录（例如 `live/`，下面 9 个各自带 `pom.xml` 的独立工程都没有导入），IDEA 只会把它建成 content root，**不会自动把子目录标成 source root**。此时类索引是空的：`Ctrl+N` 搜不到这些类，`JavaPsiFacade.findClass` 也返回 `null`。
 
-插件对此做了两级处理：
+插件对此做了三级处理，从便宜到贵：
 
 | 查找方式 | 条件 | 代价 |
 | --- | --- | --- |
 | 类索引 `JavaPsiFacade.findClasses` | 目录已标为 source root / 已导入 module | 无 |
-| 文件名索引 + PSI 解析 | 上一步落空时启用，按简单类名找 `Xxx.java`，再逐类比对全限定名 | 一次文件名查询 |
+| 短名索引 `PsiShortNamesCache.getClassesByName` | 上一步落空时启用，基于 stub，不解析任何文件 | 一次索引查询 |
+| 文件名索引 + PSI 解析 | 两个索引都落空时启用，按简单类名找 `Xxx.java`，再逐类比对全限定名 | 一次文件名查询 + 一次解析 |
 
 命中兜底时日志会写一条：
 
